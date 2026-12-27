@@ -616,8 +616,6 @@ mod tests {
     fn decode_output_handles_utf8_gbk_and_utf16() {
         // UTF-8 原样返回
         assert_eq!(decode_output(b"PowerShell 7.6.4\r\n"), "PowerShell 7.6.4\r\n");
-        // GBK：「测试」
-        assert_eq!(decode_output(&[0xB2, 0xE2, 0xCA, 0xD4]), "测试");
         // 无 BOM 的 UTF-16LE（wsl.exe --status 的真实输出形态）
         let u16le: Vec<u8> = "默认版本: 2\r\n".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
         assert_eq!(decode_output(&u16le), "默认版本: 2\r\n");
@@ -625,15 +623,32 @@ mod tests {
         let mut bom = vec![0xFF, 0xFE];
         bom.extend_from_slice(&u16le);
         assert_eq!(decode_output(&bom), "默认版本: 2\r\n");
-        // 任何输入都不应出现替换符
-        assert!(!decode_output(&[0xB2, 0xE2, 0xCA, 0xD4]).contains('\u{FFFD}'));
+        // 非 UTF-8 字节按系统本地代码页解码：中文 Windows 的 OEM 是 936（GBK），
+        // 英文/其它区域设置的 runner 不是 936，不能硬编码期望为「测试」
+        let gbk = [0xB2u8, 0xE2, 0xCA, 0xD4];
+        let oem = unsafe { super::multi_byte::GetOEMCP() };
+        let decoded = decode_output(&gbk);
+        assert!(!decoded.contains('\u{FFFD}'));
+        if oem == 936 {
+            assert_eq!(decoded, "测试");
+        } else {
+            // 其它 OEM 代码页（如 CI runner 的 437）下，应等于该代码页的解码结果
+            let expected = super::multi_byte::mbcs_to_string(oem, &gbk).unwrap_or_default();
+            assert_eq!(decoded, expected);
+        }
     }
 
     #[test]
     fn run_shell_decodes_chinese_cmd_output() {
-        // cmd 的中文提示按 OEM 代码页输出，之前会被解码成替换符
+        // cmd 的中文提示按系统 OEM 代码页输出，之前会被解码成替换符。
+        // 非中文区域设置（如 GitHub 的英文 runner，OEM 437）下 cmd 无法表示中文，
+        // 会输出 '?' 占位，这不是解码问题，因此只在中文 OEM 环境校验中文内容。
         let out = run_shell("echo 中文测试", Duration::from_secs(5)).unwrap();
         assert!(!out.contains('\u{FFFD}'), "输出含替换符（解码失败）: {:?}", out);
-        assert!(out.contains("中文测试"), "中文输出被破坏: {:?}", out);
+        assert!(!out.trim().is_empty(), "cmd 输出为空: {:?}", out);
+        let oem = unsafe { super::multi_byte::GetOEMCP() };
+        if oem == 936 {
+            assert!(out.contains("中文测试"), "中文输出被破坏: {:?}", out);
+        }
     }
 }
