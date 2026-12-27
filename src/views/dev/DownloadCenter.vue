@@ -6,7 +6,7 @@ import { api } from "@/api";
 import { confirmAction } from "@/composables/confirm";
 import { toast, toastError } from "@/composables/toast";
 import { formatSize } from "@/utils/format";
-import type { DownloadProgress } from "@/types";
+import type { CatalogInstalled, DownloadProgress } from "@/types";
 
 interface EditorMeta {
   key: string;
@@ -95,6 +95,13 @@ const catalog: { group: string; items: CatalogItem[] }[] = [
         editor: { key: "idea", homepage: "https://www.jetbrains.com/idea/download/", sourceHint: "JetBrains 官方源" },
       },
       {
+        name: "Android Studio",
+        id: "editor:androidstudio",
+        desc: "Android 官方 IDE，含 SDK 管理器与模拟器（exe 安装包）",
+        tag: "Android",
+        editor: { key: "androidstudio", homepage: "https://developer.android.com/studio", sourceHint: "Google 官方源" },
+      },
+      {
         name: "JetBrains Toolbox",
         id: "editor:toolbox",
         desc: "统一管理 IntelliJ IDEA、PyCharm、WebStorm 等",
@@ -137,6 +144,8 @@ const downloads = reactive<DownloadProgress[]>([]);
 const logs = reactive<Record<string, { name: string; lines: string[]; state: string }>>({});
 const busy = reactive<Record<string, boolean>>({});
 const editorBusy = reactive<Record<string, boolean>>({});
+/** 本机已检测到的已安装软件，key 为清单 item.id */
+const installed = reactive<Record<string, CatalogInstalled>>({});
 const unlisteners: UnlistenFn[] = [];
 /** 已从列表移除的任务，迟到的进度事件直接丢弃，避免「复活」 */
 const ignored = new Set<string>();
@@ -146,6 +155,8 @@ const visible = computed(() =>
   group.value === "全部" ? catalog : catalog.filter((c) => c.group === group.value)
 );
 const activeCount = computed(() => downloads.filter((d) => d.state === "running").length);
+/** 当前分组下已检测到的已安装数量 */
+const installedCount = computed(() => visible.value.reduce((n, g) => n + g.items.filter((i) => installed[i.id]).length, 0));
 
 function guessName(rawUrl: string): string {
   try {
@@ -199,6 +210,23 @@ async function loadDefaultDir() {
   } catch (e) {
     toastError(e);
   }
+}
+
+async function detectInstalled() {
+  try {
+    const list = await api.detectCatalogInstalled();
+    for (const key of Object.keys(installed)) delete installed[key];
+    for (const it of list) installed[it.id] = it;
+  } catch {
+    /* 探测失败不影响下载与安装主流程 */
+  }
+}
+
+function installedTip(info: CatalogInstalled): string {
+  const parts = [`已通过${info.source}检测到`];
+  if (info.version) parts.push(`版本 ${info.version}`);
+  if (info.location) parts.push(info.location);
+  return parts.join(" · ");
 }
 
 async function downloadEditor(item: CatalogItem) {
@@ -305,6 +333,7 @@ onMounted(async () => {
   } catch {
     downloadDir.value = "C:\\Users\\Public\\Downloads";
   }
+  void detectInstalled();
   try {
     const u1 = await listen<DownloadProgress>("download-progress", (ev) => {
       const p = ev.payload;
@@ -330,6 +359,7 @@ onMounted(async () => {
       if (state !== "running") {
         busy[id] = false;
         toast(`${name}：${line}`, state === "done" ? "ok" : "err", 5000);
+        if (state === "done") void detectInstalled();
       }
     });
     unlisteners.push(u1, u2);
@@ -431,7 +461,10 @@ onUnmounted(() => unlisteners.forEach((u) => u()));
         <div class="hstack wrap">
           <button v-for="g in groups" :key="g" class="chip" :class="{ active: group === g }" @click="group = g">{{ g }}</button>
         </div>
-        <span class="small mute">绿色按钮直接下载官方安装包（国内源优先），其余由 winget 安装</span>
+        <span class="small mute">
+          绿色按钮直接下载官方安装包（国内源优先），其余由 winget 安装
+          <template v-if="installedCount"> · 已检测到 {{ installedCount }} 个已安装</template>
+        </span>
       </div>
       <div class="card-body">
         <div v-for="g in visible" :key="g.group" style="margin-bottom: 16px">
@@ -443,15 +476,25 @@ onUnmounted(() => unlisteners.forEach((u) => u()));
                   <div class="tool-name">
                     {{ item.name }}
                     <span v-if="item.tag" class="badge badge-info">{{ item.tag }}</span>
+                    <span v-if="installed[item.id]" class="badge badge-ok badge-installed" :title="installedTip(installed[item.id])">
+                      已安装<template v-if="installed[item.id].version"> {{ installed[item.id].version }}</template>
+                    </span>
                   </div>
                   <div class="tool-hint">{{ item.desc }}</div>
                 </div>
               </div>
-              <div class="tool-path">{{ item.editor ? item.editor.sourceHint : item.id }}</div>
+              <div class="tool-path" :title="installed[item.id]?.location || (item.editor ? item.editor.sourceHint : item.id)">
+                {{ installed[item.id]?.location || (item.editor ? item.editor.sourceHint : item.id) }}
+              </div>
               <div class="tool-actions">
                 <template v-if="item.editor">
-                  <button class="btn btn-sm btn-install" :disabled="editorBusy[item.editor.key]" @click="downloadEditor(item)">
-                    <Download :size="12" /> {{ editorBusy[item.editor.key] ? "解析中…" : "下载安装包" }}
+                  <button
+                    class="btn btn-sm"
+                    :class="{ 'btn-install': !installed[item.id] }"
+                    :disabled="editorBusy[item.editor.key]"
+                    @click="downloadEditor(item)"
+                  >
+                    <Download :size="12" /> {{ editorBusy[item.editor.key] ? "解析中…" : installed[item.id] ? "重新下载" : "下载安装包" }}
                   </button>
                   <button class="btn btn-sm btn-ghost" @click="openHomepage(item.editor.homepage)">
                     <ExternalLink :size="12" /> 官网
@@ -459,7 +502,7 @@ onUnmounted(() => unlisteners.forEach((u) => u()));
                 </template>
                 <template v-else>
                   <button class="btn btn-sm" :disabled="!wingetReady || busy[item.id]" @click="install(item)">
-                    <Play :size="12" /> {{ busy[item.id] ? "安装中…" : "安装" }}
+                    <Play :size="12" /> {{ busy[item.id] ? "安装中…" : installed[item.id] ? "重装" : "安装" }}
                   </button>
                   <button class="btn btn-sm btn-ghost" @click="copyCommand(item.id)">复制命令</button>
                 </template>

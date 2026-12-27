@@ -647,6 +647,14 @@ textarea.input:focus {
 .badge-mono {
   font-family: var(--mono);
 }
+/* 已安装徽章：版本号过长时截断，不挤坏卡片标题 */
+.badge-installed {
+  max-width: 148px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 
 .dot {
   width: 6px;

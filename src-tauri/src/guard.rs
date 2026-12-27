@@ -91,38 +91,55 @@ pub fn ensure_within_roots(raw: &str, roots: &[PathBuf]) -> Result<PathBuf, Stri
     Ok(path)
 }
 
-fn is_system_or_root(path: &Path) -> bool {
+/// 写入目标禁止落在系统目录、盘符根目录或用户 / 应用数据目录根本身
+fn is_protected_write_dir(path: &Path) -> bool {
     let k = key(path);
     if k.len() <= 3 {
-        return true; // 盘符根，如 C:\
+        return true; // 盘符根，如 C:\、D:\
     }
     let sys_roots = [
         "c:\\windows",
         "c:\\program files",
         "c:\\program files (x86)",
         "c:\\programdata",
+        "c:\\system volume information",
+        "c:\\$recycle.bin",
+        "c:\\recovery",
+        "c:\\perflogs",
     ];
-    sys_roots.iter().any(|r| k == *r || k.starts_with(&format!("{r}\\")))
+    if sys_roots.iter().any(|r| k == *r || k.starts_with(&format!("{r}\\"))) {
+        return true;
+    }
+    // 用户目录根、AppData 根、重定向后的用户目录根同样不允许直接作为写入目标（其子目录不受影响）
+    let downloads = crate::util::downloads_dir();
+    let protected = [
+        crate::util::home_dir(),
+        crate::util::env_path("APPDATA"),
+        crate::util::env_path("LOCALAPPDATA"),
+    ];
+    if protected.iter().any(|p| key(p) == k) {
+        return true;
+    }
+    if k == "c:\\users" {
+        return true;
+    }
+    if let Some(parent) = downloads.parent() {
+        if !parent.as_os_str().is_empty() && key(parent) == k {
+            return true;
+        }
+    }
+    false
 }
 
-/// 安装 / 下载写入目标护栏：仅允许下载目录与 DevToolbox 自己的目录，禁止系统目录与盘符根。
+/// 安装 / 下载写入目标护栏：允许用户自定义的普通目录，但拒绝系统目录、盘符根、
+/// 用户目录根以及符号链接 / Junction 绕过。
 pub fn ensure_safe_write_dir(raw: &str) -> Result<PathBuf, String> {
     let path = normalize_path(raw)?;
     if has_reparse_point(&path) {
         return Err("目标目录包含符号链接或 Junction，已拒绝".into());
     }
-    if is_system_or_root(&path) {
-        return Err("禁止写入系统目录或盘符根目录".into());
-    }
-    let downloads = crate::util::home_dir().join("Downloads");
-    let toolbox = crate::util::env_path("LOCALAPPDATA").join("DevToolbox");
-    let allowed = [downloads, toolbox];
-    let pk = key(&path);
-    if !allowed.iter().any(|r| {
-        let rk = key(r);
-        pk == rk || (pk.len() > rk.len() && pk.starts_with(&rk) && pk.as_bytes().get(rk.len()) == Some(&b'\\'))
-    }) {
-        return Err("写入目录仅支持「下载」文件夹或 DevToolbox 自己的目录".into());
+    if is_protected_write_dir(&path) {
+        return Err("不允许写入系统目录、盘符根或用户目录根，请换一个普通文件夹".into());
     }
     Ok(path)
 }
@@ -210,11 +227,39 @@ mod tests {
     }
 
     #[test]
+    fn allows_custom_download_dir_but_not_protected_roots() {
+        // 自定义目录（任意盘符、非系统目录）应允许
+        assert!(ensure_safe_write_dir(r"D:\MyDownloads").is_ok());
+        assert!(ensure_safe_write_dir(r"C:\Temp\dev-downloads").is_ok());
+        // 系统目录、盘符根、用户目录根、AppData 根仍拒绝
+        assert!(ensure_safe_write_dir(r"C:\Windows\System32").is_err());
+        assert!(ensure_safe_write_dir(r"C:\Users").is_err());
+        let appdata = crate::util::env_path("APPDATA");
+        assert!(ensure_safe_write_dir(&appdata.to_string_lossy()).is_err());
+        assert!(ensure_safe_write_dir(&appdata.join("DevToolbox2").to_string_lossy()).is_ok());
+    }
+
+    #[test]
     fn ensures_strict_child_of_root() {
         let root = PathBuf::from(r"C:\Users\me\AppData\Local\DevToolbox\tools");
         assert!(ensure_within_roots(r"C:\Users\me\AppData\Local\DevToolbox\tools\node", &[root.clone()]).is_ok());
         assert!(ensure_within_roots(r"C:\Users\me\AppData\Local\DevToolbox\tools", &[root.clone()]).is_err());
         assert!(ensure_within_roots(r"C:\Users\me\AppData\Local\DevToolbox\tools2\node", &[root]).is_err());
+    }
+
+    #[test]
+    fn allows_system_downloads_folder() {
+        // 兼容「下载」目录被重定向到其它盘（如 D://Users//xxx//Downloads）的情况
+        let dl = crate::util::downloads_dir();
+        assert!(
+            ensure_safe_write_dir(&dl.to_string_lossy()).is_ok(),
+            "默认下载目录应允许写入: {}",
+            dl.display()
+        );
+        assert!(ensure_safe_write_dir(&dl.join("sub").to_string_lossy()).is_ok());
+        if let Some(parent) = dl.parent() {
+            assert!(ensure_safe_write_dir(&parent.to_string_lossy()).is_err());
+        }
     }
 
     #[test]

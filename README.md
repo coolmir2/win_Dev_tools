@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 开发环境 | 工具总览 | 探测 34 个常见开发工具，缺失项一键安装（国内镜像优先），支持 JDK / Node 多版本切换 |
 | 开发环境 | 环境变量 | 用户 / 系统变量查看与编辑，PATH 逐条管理 |
-| 开发环境 | 下载中心 | 常用编辑器官方安装包直下、按链接下载、winget 一键安装 |
+| 开发环境 | 下载中心 | 常用编辑器官方安装包直下、按链接下载、winget 一键安装，自动标记本机已安装的软件 |
 | 开发环境 | 软件包配置 | npm / pnpm / pip / Go / Cargo / Maven / Yarn / Git 镜像源与代理配置 |
 | 应用维护 | 应用管理 | 读取注册表卸载项，支持搜索、查看位置、卸载 |
 | 应用维护 | 残留检查 | 按关键词扫描残留目录与注册表项，清理进回收站 |
@@ -32,6 +32,8 @@ pnpm install
 pnpm tauri dev                    # 开发模式
 pnpm tauri build --no-bundle      # 产出便携 exe：src-tauri/target/release/dev-toolbox.exe
 ```
+
+> 若绕过 Tauri CLI 直接 `cargo build --release`，必须加 `--features tauri/custom-protocol`，否则 exe 不会内嵌前端资源，运行时会去连 `localhost:5183` 并显示拒绝连接。
 
 质量检查：
 

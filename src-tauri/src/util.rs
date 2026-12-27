@@ -461,6 +461,26 @@ pub fn home_dir() -> PathBuf {
     env_path("USERPROFILE")
 }
 
+/// 系统「下载」文件夹的真实位置：优先读注册表，兼容用户改过路径 / 重定向到其它盘的情况
+pub fn downloads_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        if let Ok(key) = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders")
+        {
+            if let Ok(v) = key.get_value::<String, _>("{374DE290-123F-4565-9164-39C4925E467B}") {
+                let v = v.trim();
+                if !v.is_empty() {
+                    return PathBuf::from(expand_env(v));
+                }
+            }
+        }
+    }
+    home_dir().join("Downloads")
+}
+
 pub fn format_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     let b = bytes as f64;

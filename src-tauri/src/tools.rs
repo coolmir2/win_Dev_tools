@@ -52,6 +52,8 @@ const TOOLS: &[ToolDef] = &[
     ToolDef { id: "clang", name: "LLVM/Clang", category: "构建与版本控制", cmd: "clang", args: &["--version"], homepage: "https://llvm.org/", hint: "C/C++ 编译器（含 clang-format、lld）" },
     ToolDef { id: "maven", name: "Maven", category: "构建与版本控制", cmd: "mvn", args: &["-v"], homepage: "https://maven.apache.org/", hint: "Java 构建与依赖" },
     ToolDef { id: "gradle", name: "Gradle", category: "构建与版本控制", cmd: "gradle", args: &["-v"], homepage: "https://gradle.org/", hint: "Android / Java 构建" },
+    ToolDef { id: "android_studio", name: "Android Studio", category: "构建与版本控制", cmd: "studio64.exe", args: &["--version"], homepage: "https://developer.android.com/studio", hint: "Android 官方 IDE，含 SDK 管理器与模拟器" },
+    ToolDef { id: "adb", name: "Android SDK Platform-Tools", category: "构建与版本控制", cmd: "adb", args: &["--version"], homepage: "https://developer.android.com/tools/releases/platform-tools", hint: "Android 调试桥（adb / fastboot），连接真机与模拟器" },
     ToolDef { id: "rustc", name: "Rust (rustc)", category: "构建与版本控制", cmd: "rustc", args: &["--version"], homepage: "https://www.rust-lang.org/zh-CN", hint: "系统级语言，Tauri 后端" },
     ToolDef { id: "cargo", name: "Cargo", category: "构建与版本控制", cmd: "cargo", args: &["--version"], homepage: "https://crates.io/", hint: "Rust 包管理与构建" },
     ToolDef { id: "docker", name: "Docker", category: "服务与容器", cmd: "docker", args: &["--version"], homepage: "https://www.docker.com/", hint: "容器环境，注意 WSL2 依赖" },
@@ -189,9 +191,72 @@ fn probe_msvc(def: &'static ToolDef) -> ToolItem {
     }
 }
 
+/// 从简单 JSON 文本里取一个字符串字段（避免为探测引入额外解析逻辑）
+fn json_field(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{}\"", key);
+    let idx = text.find(&needle)?;
+    let rest = &text[idx + needle.len()..];
+    let colon = rest.find(':')?;
+    let rest = rest[colon + 1..].trim_start().strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+/// Android Studio 不在 PATH 里，按默认安装目录探测；版本取自安装目录下的 product-info.json
+fn probe_android_studio(def: &'static ToolDef) -> ToolItem {
+    use std::path::PathBuf;
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".into());
+    let pf86 = std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| r"C:\Program Files (x86)".into());
+    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+    let mut dirs = vec![
+        PathBuf::from(&pf).join("Android").join("Android Studio"),
+        PathBuf::from(&pf86).join("Android").join("Android Studio"),
+    ];
+    if !local.is_empty() {
+        dirs.push(PathBuf::from(&local).join("Programs").join("Android Studio"));
+    }
+    let exe = dirs.iter().map(|d| d.join("bin").join("studio64.exe")).find(|p| p.is_file());
+    let (path, version, status) = match exe {
+        Some(p) => {
+            let root = p.parent().and_then(|x| x.parent()).map(|x| x.to_path_buf());
+            let mut version = String::new();
+            if let Some(root) = root.as_ref() {
+                if let Ok(info) = std::fs::read_to_string(root.join("product-info.json")) {
+                    version = json_field(&info, "versionString")
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| json_field(&info, "version"))
+                        .unwrap_or_default();
+                }
+                if version.is_empty() {
+                    if let Ok(build) = std::fs::read_to_string(root.join("build.txt")) {
+                        version = build.trim().chars().take(48).collect();
+                    }
+                }
+            }
+            (Some(p.to_string_lossy().to_string()), version, "ok")
+        }
+        None => (None, String::new(), "missing"),
+    };
+    ToolItem {
+        id: def.id.to_string(),
+        name: def.name.to_string(),
+        category: def.category.to_string(),
+        command: def.cmd.to_string(),
+        path,
+        version,
+        status: status.to_string(),
+        hint: def.hint.to_string(),
+        homepage: def.homepage.to_string(),
+        install: crate::toolinstall::install_meta(def.id),
+    }
+}
+
 fn probe(def: &'static ToolDef) -> ToolItem {
     if def.id == "msvc" {
         return probe_msvc(def);
+    }
+    if def.id == "android_studio" {
+        return probe_android_studio(def);
     }
     let path = where_exe(def.cmd);
     let mut version = String::new();

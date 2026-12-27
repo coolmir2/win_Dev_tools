@@ -180,6 +180,20 @@ fn recipe_for(id: &str) -> Option<Recipe> {
             Resolver::Fn(resolve_maven),
             "mvn.cmd",
         ),
+        // ---------- Android ----------
+        "adb" => archive_recipe(
+            "Google 官方源 dl.google.com（国内访问可能较慢）",
+            r"从 Google 官方源下载 Android SDK Platform-Tools 最新版（约 10 MB，含 adb / fastboot / sqlite3），解压到 %LOCALAPPDATA%\DevToolbox\tools\adb，并把 platform-tools 目录写入当前用户的 PATH",
+            Resolver::Static {
+                url: "https://dl.google.com/android/repository/platform-tools-latest-windows.zip",
+                file: "platform-tools.zip",
+            },
+            "adb.exe",
+        ),
+        "android_studio" => winget_recipe(
+            "Google.AndroidStudio",
+            "无国内镜像，通过 winget 官方源安装 Android Studio（约 1.2 GB，仅 IDE 主体，SDK / 模拟器需首次启动后在 SDK Manager 中下载；安装过程可能弹出管理员授权窗口）",
+        ),
         // ---------- 官方源 ----------
         "php" => archive_recipe(
             "官方源 windows.php.net（国内暂无镜像）",

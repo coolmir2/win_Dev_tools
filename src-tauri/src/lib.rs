@@ -1,4 +1,5 @@
 mod apps;
+mod catalog;
 mod components;
 mod doctor;
 mod downloads;
@@ -67,6 +68,7 @@ pub fn run() {
         packages::config_preview,
         packages::open_config_file,
         apps::list_installed_apps,
+        catalog::detect_catalog_installed,
         apps::app_dir_size,
         apps::open_app_location,
         residue::scan_residue,
@@ -120,6 +122,7 @@ pub fn run() {
         packages::config_preview,
         packages::open_config_file,
         apps::list_installed_apps,
+        catalog::detect_catalog_installed,
         apps::run_uninstall,
         apps::app_dir_size,
         apps::open_app_location,

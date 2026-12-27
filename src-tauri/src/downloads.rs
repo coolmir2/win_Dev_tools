@@ -4,8 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
-use winreg::enums::*;
-use winreg::RegKey;
 
 /// 允许通过 winget 安装的包 ID 白名单（对应工具总览与下载中心内置清单）
 const WINGET_IDS: &[&str] = &[
@@ -20,6 +18,7 @@ const WINGET_IDS: &[&str] = &[
     "astral-sh.uv", "Gyan.FFmpeg", "cURL.cURL",
     "LLVM.LLVM", "Microsoft.VisualStudio.2022.BuildTools",
     "CoreyButler.NVMforWindows", "Schniz.fnm",
+    "Google.AndroidStudio", "Google.PlatformTools",
 ];
 
 #[derive(Default)]
@@ -295,15 +294,7 @@ pub fn cancel_download(state: State<'_, DownloadState>, id: String) -> Result<()
 
 #[tauri::command]
 pub fn default_download_dir() -> String {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    if let Ok(key) = hkcu.open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders") {
-        if let Ok(v) = key.get_value::<String, _>("{374DE290-123F-4565-9164-39C4925E467B}") {
-            if !v.trim().is_empty() {
-                return crate::util::expand_env(&v);
-            }
-        }
-    }
-    crate::util::home_dir().join("Downloads").to_string_lossy().to_string()
+    crate::util::downloads_dir().to_string_lossy().to_string()
 }
 
 #[tauri::command]
@@ -575,8 +566,76 @@ pub fn resolve_editor_download(key: String) -> Result<EditorDownload, String> {
         }
         "idea" => jetbrains_release("IIC", "IntelliJ IDEA 社区版"),
         "toolbox" => jetbrains_release("TBA", "JetBrains Toolbox"),
+        "androidstudio" => resolve_android_studio(),
         _ => Err("未知的编辑器类型".into()),
     }
+}
+
+/// 从 Android Studio 下载页 HTML 中解析 Windows 安装包的直链与版本号
+fn parse_android_studio_link(html: &str) -> Option<(String, String)> {
+    const PREFIX: &str = "android-studio-";
+    const SUFFIX: &str = "-windows.exe";
+
+    // 1) 优先取页面里完整的 https 直链
+    let mut from = 0usize;
+    while let Some(rel) = html[from..].find(SUFFIX) {
+        let end = from + rel + SUFFIX.len();
+        let start = html[..end]
+            .rfind(|c: char| matches!(c, '"' | '\'' | ' ' | '<' | '>' | '(' | ')' | '\n' | '\r' | '\t'))
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let raw = &html[start..end];
+        let url = if raw.starts_with("https://") {
+            raw.to_string()
+        } else if raw.starts_with("//") {
+            format!("https:{}", raw)
+        } else {
+            String::new()
+        };
+        if !url.is_empty() {
+            if let Some(vp) = url.rfind(PREFIX) {
+                let ver = url[vp + PREFIX.len()..url.len() - SUFFIX.len()].to_string();
+                if !ver.is_empty() && ver.chars().next().map_or(false, |c| c.is_ascii_digit()) {
+                    return Some((url, ver));
+                }
+            }
+        }
+        from = end;
+    }
+
+    // 2) 兜底：页面只暴露了文件名，按 Google 固定的 CDN 路径拼接
+    let mut from = 0usize;
+    while let Some(pos) = html[from..].find(PREFIX) {
+        let rest = &html[from + pos + PREFIX.len()..];
+        if let Some(e) = rest.find(SUFFIX) {
+            let ver = &rest[..e];
+            let plausible = !ver.is_empty()
+                && ver.len() <= 40
+                && ver.chars().next().map_or(false, |c| c.is_ascii_digit())
+                && ver.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+            if plausible {
+                let url = format!(
+                    "https://redirector.gvt1.com/edgedl/android/studio/install/{}/android-studio-{}-windows.exe",
+                    ver, ver
+                );
+                return Some((url, ver.to_string()));
+            }
+        }
+        from += pos + PREFIX.len();
+    }
+    None
+}
+
+fn resolve_android_studio() -> Result<EditorDownload, String> {
+    let html = crate::toolinstall::curl_text("https://developer.android.com/studio", 25)?;
+    let (url, version) = parse_android_studio_link(&html)
+        .ok_or("未能从 Android Studio 官网解析出 Windows 安装包地址，请点击「官网」手动下载")?;
+    Ok(EditorDownload {
+        url,
+        file_name: format!("android-studio-{}-windows.exe", version),
+        version,
+        source: "Google 官方源".into(),
+    })
 }
 
 #[tauri::command]
@@ -687,4 +746,36 @@ pub fn winget_install(app: AppHandle, id: String, name: String) -> Result<String
         );
     });
     Ok(format!("已开始用 winget 安装 {}", name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_android_studio_link;
+
+    #[test]
+    fn parses_full_android_studio_url() {
+        let html = r#"<a href="https://redirector.gvt1.com/edgedl/android/studio/install/2025.1.1.11/android-studio-2025.1.1.11-windows.exe">下载</a>"#;
+        let (url, ver) = parse_android_studio_link(html).unwrap();
+        assert_eq!(ver, "2025.1.1.11");
+        assert_eq!(
+            url,
+            "https://redirector.gvt1.com/edgedl/android/studio/install/2025.1.1.11/android-studio-2025.1.1.11-windows.exe"
+        );
+    }
+
+    #[test]
+    fn parses_bare_android_studio_file_name() {
+        let html = r#"<script>downloadFile('android-studio-2024.3.2.14-windows.exe')</script>"#;
+        let (url, ver) = parse_android_studio_link(html).unwrap();
+        assert_eq!(ver, "2024.3.2.14");
+        assert_eq!(
+            url,
+            "https://redirector.gvt1.com/edgedl/android/studio/install/2024.3.2.14/android-studio-2024.3.2.14-windows.exe"
+        );
+    }
+
+    #[test]
+    fn ignores_unrelated_page() {
+        assert!(parse_android_studio_link("<html><body>no download here</body></html>").is_none());
+    }
 }

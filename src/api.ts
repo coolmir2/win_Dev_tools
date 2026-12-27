@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
   ApplySummary,
+  CatalogInstalled,
   CheckResult,
   ComponentItem,
   Dashboard,
@@ -50,6 +51,7 @@ export const api = {
     invoke<EditorDownload>("resolve_editor_download", { key }),
   wingetAvailable: () => invoke<boolean>("winget_available"),
   wingetInstall: (id: string, name: string) => invoke<string>("winget_install", { id, name }),
+  detectCatalogInstalled: () => invoke<CatalogInstalled[]>("detect_catalog_installed"),
 
   // 软件包配置
   packageItems: () => invoke<PackageItem[]>("package_items"),

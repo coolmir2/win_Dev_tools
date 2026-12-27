@@ -222,6 +222,15 @@ export interface NodeReport {
   isAdmin: boolean;
 }
 
+export interface CatalogInstalled {
+  /** 对应下载中心清单的 item.id */
+  id: string;
+  version: string;
+  location: string;
+  /** 命中线索：注册表 / 安装目录 / PATH */
+  source: string;
+}
+
 export interface RemoteNodeVersion {
   version: string;
   lts: string;
