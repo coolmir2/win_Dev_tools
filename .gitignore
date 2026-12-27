@@ -1,5 +1,6 @@
 # ── 依赖与构建产物 ─────────────────────────────────────────────
 node_modules/
+.npmcache/
 .pnpm-store/
 dist/
 dist-ssr/
@@ -42,6 +43,7 @@ Desktop.ini
 $RECYCLE.BIN/
 
 .writing/
+.workbuddy/
 
 # 说明：
 # - pnpm-lock.yaml、src-tauri/Cargo.lock 需提交，用于锁定依赖版本。
