@@ -1,0 +1,49 @@
+# ── 依赖与构建产物 ─────────────────────────────────────────────
+node_modules/
+.pnpm-store/
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+
+# Rust / Tauri 编译缓存与构建期生成文件
+src-tauri/target/
+src-tauri/gen/schemas/
+**/*.rs.bk
+
+# ── 发布包与本地调试产物 ───────────────────────────────────────
+/release/
+/screenshots/
+.probe/
+.rel-err.txt
+*.log
+
+# ── 本地环境与凭据 ─────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.local
+.cargo/credentials.toml
+src-tauri/.cargo/credentials.toml
+
+# ── 编辑器与 IDE ──────────────────────────────────────────────
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.iml
+.fleet/
+.history/
+
+# ── 操作系统生成文件 ───────────────────────────────────────────
+.DS_Store
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+.writing/
+
+# 说明：
+# - pnpm-lock.yaml、src-tauri/Cargo.lock 需提交，用于锁定依赖版本。
+# - src-tauri/icons/、src-tauri/icon-source.png 为打包与设计资源，需提交。
+# - src-tauri/capabilities/、tauri.conf.json、build.rs 为 Tauri 配置，需提交。

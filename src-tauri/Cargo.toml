@@ -1,0 +1,32 @@
+[package]
+name = "dev-toolbox"
+version = "0.1.0"
+description = "Windows 开发工具箱"
+authors = ["DevToolbox"]
+edition = "2021"
+
+[lib]
+name = "dev_toolbox_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# 默认关闭清理/卸载/结束进程等高危维护命令；仅装机与探测能力可用
+maintenance = []
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+winreg = "0.52"
+sysinfo = "0.30"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
